@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="scope" aria-hidden="true"><span class="sweep"></span><span class="blip b1"></span><span class="blip b2"></span><span class="blip b3"></span></div>
+    <div>
+      <h1>Token Launch Radar</h1>
+      <p class="tag">Protocols that record no token yet, ranked by what a token could be worth — and how to farm each one.</p>
+    </div>
+  </div>
+  <div class="meta">
+    <div class="stat"><span class="num" id="st-scanned">–</span><span class="lbl">protocols scanned</span></div>
+    <div class="stat"><span class="num" id="st-pretoken">–</span><span class="lbl">pre-token ranked</span></div>
+    <div class="stat"><span class="num" id="st-watch">–</span><span class="lbl">watchlist covered</span></div>
+    <div class="stat"><span class="num" id="st-asof">–</span><span class="lbl">snapshot date (UTC)</span></div>
+  </div>
+  <p class="howto">How to read: rank 1 is the model's most valuable pre-token protocol. Implied value prices TVL at the mcap/TVL multiple tokenized peers in the same category actually trade at, adjusted for 7-day momentum and how long the protocol has run tokenless. Click any row for its model breakdown and farm plan. ★ marks the house watchlist (TVL ≥ $50M, records no token, not a wrapped/staked product). Wrapped and bridge products that record no token are ranked too, but carry no star — tick “Watchlist only” for the house's clean set of genuine launch candidates.</p>
+</header>
+
+<section class="controls" aria-label="Board controls">
+  <label class="ctl grow">Search
+    <input id="q" type="search" placeholder="name or slug…" autocomplete="off">
+  </label>
+  <label class="ctl">Category
+    <select id="f-category"><option value="">All categories</option></select>
+  </label>
+  <label class="ctl">Chain
+    <select id="f-chain"><option value="">All chains</option></select>
+  </label>
+  <label class="ctl">Min TVL
+    <select id="f-tvl">
+      <option value="0">Any</option><option value="10000000">$10M+</option>
+      <option value="50000000">$50M+</option><option value="100000000">$100M+</option>
+      <option value="500000000">$500M+</option><option value="1000000000">$1B+</option>
+    </select>
+  </label>
+  <label class="ctl">Sort by
+    <select id="f-sort">
+      <option value="rank">Rank (model order)</option>
+      <option value="value">Implied value</option>
+      <option value="tvl">TVL</option>
+      <option value="change">7d change</option>
+      <option value="age">Tokenless age</option>
+    </select>
+  </label>
+  <label class="ctl check"><input id="f-watch" type="checkbox"> Watchlist only ★</label>
+  <span class="count" id="result-count" role="status"></span>
+</section>
+
+<main class="layout">
+  <section class="board" aria-label="Ranked board">
+    <table>
+      <thead><tr>
+        <th class="r">#</th><th>Protocol</th><th>Category</th><th>Chains</th>
+        <th class="r">TVL</th><th class="r">7d</th><th class="r">Implied value</th><th>Confidence</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="empty" id="empty" hidden>No protocols match these filters. Loosen the search or clear a filter.</p>
+  </section>
+
+  <aside class="detail" id="detail" aria-label="Protocol detail">
+    <p class="detail-hint">Select a protocol to see its model breakdown and farm plan.</p>
+  </aside>
+</main>
+
+<section class="method" id="methodology">
+  <h2>Methodology — how the implied value is computed</h2>
+  <p>Every figure comes from the sealed snapshot (DefiLlama public API, fetched <span id="m-asof"></span>). A protocol is <em>pre-token</em> here when its snapshot record carries no token (no CoinGecko id and no symbol); that is a statement about the record, not proof that no token exists. Protocols whose token already trades are never ranked — they are the comparables that price the board.</p>
+  <div class="formula">
+    <code>implied value = TVL × category multiple × momentum × longevity</code>
+    <ul>
+      <li><strong>Category multiple</strong> — median market-cap/TVL of tokenized protocols in the same category (needs ≥3 samples), clamped to 0.05×–3×. Categories without enough tokenized peers use the global median, <span id="m-global"></span>×.</li>
+      <li><strong>Momentum</strong> — 1 + clamp(7d TVL change, −30%, +60%) / 200. Unreported change counts as neutral (1.00×).</li>
+      <li><strong>Longevity</strong> — 0.90 + min(tokenless age, 1500 days) / 1500 × 0.30, so a protocol that has run tokenless for years is priced as more proven than a newcomer. Unknown listing date counts as neutral (1.00×).</li>
+      <li><strong>Confidence</strong> — High when the category multiple rests on ≥8 tokenized peers and the record is complete; Medium for thinner category evidence; Low when only the global median applies to an incomplete record.</li>
+    </ul>
+  </div>
+  <h3>Category multiples from tokenized comparables</h3>
+  <table class="comp">
+    <thead><tr><th>Category</th><th class="r">Median mcap/TVL</th><th class="r">Peers</th><th>Example tokenized peers (mcap / TVL)</th></tr></thead>
+    <tbody id="comp-rows"></tbody>
+  </table>
+  <p class="caveats">Caveats: the snapshot is one fetch and does not move; TVL is truncated to whole dollars; a multiple is a pricing yardstick, not a forecast. The implied value is this entry's model claim about what a token would be worth if the record stayed as it is — it does not predict whether or when any protocol issues a token, and no farm plan promises an airdrop. Farm plans state concrete costs and durations so a reader can size the risk; smart-contract, depeg and market risk remain the reader's.</p>
+</section>
+
+<footer>
+  <p>Built for the make.fun “Build the best token launch radar” bounty · model <span id="m-version"></span> · data: <span id="m-source"></span></p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
