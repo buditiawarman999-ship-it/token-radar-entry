@@ -110,6 +110,32 @@ export function isPreToken(p: SnapshotProtocol): boolean {
   return p.gecko_id === null && p.symbol === null;
 }
 
+/**
+ * Board eligibility mirrors the house watchlist rule (minus its $50M floor):
+ * wrapped, staked and bridged products of tokens that already trade, and
+ * exchange balance sheets, are not launch candidates — WBTC is wrapped BTC,
+ * not a protocol awaiting its own token. The categories and name markers
+ * below are the rule's own; a watchlist slug is always eligible.
+ */
+const PRODUCT_CATEGORIES = new Set([
+  'Bridge',
+  'Canonical Bridge',
+  'Liquid Staking',
+  'Liquid Restaking',
+  'Restaked BTC',
+  'CEX',
+]);
+const EXCHANGE_PREFIXES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
+
+export function isLaunchCandidate(p: SnapshotProtocol): boolean {
+  if (!isPreToken(p)) return false;
+  if (p.category !== null && PRODUCT_CATEGORIES.has(p.category)) return false;
+  if (/\b(wrapped|staked|staking)\b/i.test(p.name)) return false;
+  if (/\s(v\d+|\d+\.\d+)$/i.test(p.name)) return false;
+  if (EXCHANGE_PREFIXES.some((x) => p.name.startsWith(x))) return false;
+  return true;
+}
+
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -171,11 +197,13 @@ function confidenceOf(p: SnapshotProtocol, basis: 'category' | 'global', samples
   return complete ? 'Medium' : 'Low';
 }
 
-/** The ranked board: every pre-token protocol, strongest first, ranks 1..N. */
+/** The ranked board: every launch candidate, strongest first, ranks 1..N. */
 export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; table: MultipleTable } {
   const table = multipleTable(snapshot);
   const watch = new Set(snapshot.watchlist);
-  const scored = snapshot.protocols.filter(isPreToken).map((p) => ({ p, ...impliedValue(p, snapshot.as_of, table) }));
+  const scored = snapshot.protocols
+    .filter((p) => watch.has(p.slug) || isLaunchCandidate(p))
+    .map((p) => ({ p, ...impliedValue(p, snapshot.as_of, table) }));
   scored.sort((a, b) => b.implied - a.implied || b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : 1));
   const board = scored.map((s, i): BoardRow => ({
     rank: i + 1,
@@ -214,7 +242,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       scanned: snapshot.protocols.length,
       pre_token: board.length,
       watchlist: snapshot.watchlist.length,
-      tokenized: snapshot.protocols.length - board.length,
+      tokenized: snapshot.protocols.filter((p) => !isPreToken(p)).length,
     },
     global_median_multiple: round3(table.global),
     comparables: table.comparables,
