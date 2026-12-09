@@ -94,7 +94,7 @@ function selectProtocol(slug) {
     '<h3>Model breakdown</h3>' +
     '<div class="breakdown"><div class="eq">' +
     fmtUsd(r.tvl_usd) + ' TVL × <b>' + m.multiple_used.toFixed(2) + '×</b> multiple × <b>' + m.momentum_factor.toFixed(2) + '×</b> momentum × <b>' + m.longevity_factor.toFixed(2) + '×</b> longevity<br>= <b>' + fmtFull(r.implied_value_usd) + '</b> implied value' +
-    '</div><div class="note">Multiple: ' + basis + '. Confidence: ' + r.confidence + '. Momentum from the 7d change; longevity from ' + fmtAge(r.age_days) + ' tokenless.</div></div>' +
+    '</div><div class="note">Multiple: ' + basis + '. Confidence: ' + r.confidence + '. Momentum from the 7d change; longevity from ' + fmtAge(r.age_days) + ' tokenless. Effective pricing: ' + m.effective_multiple.toFixed(2) + '× TVL — compare it with the category medians below.</div></div>' +
     '<h3>Farm plan</h3>' +
     '<ol class="steps">' + r.farm_steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>' +
     '<p class="note" style="color:var(--faint);font-size:12.5px">Positioning only: no token or airdrop is promised by anyone. Costs are estimates at snapshot gas conditions.</p>';

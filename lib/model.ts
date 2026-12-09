@@ -61,6 +61,7 @@ export interface BoardRow {
     multiple_samples: number;
     momentum_factor: number;
     longevity_factor: number;
+    effective_multiple: number;
   };
   confidence: 'High' | 'Medium' | 'Low';
   farm_steps: string[];
@@ -193,6 +194,7 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; table: Mult
       multiple_samples: s.samples,
       momentum_factor: round3(s.momentum),
       longevity_factor: round3(s.longevity),
+      effective_multiple: round3(s.multiple * s.momentum * s.longevity),
     },
     confidence: confidenceOf(s.p, s.basis, s.samples),
     farm_steps: farmPlan(s.p, s.age),
