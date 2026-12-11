@@ -23,7 +23,7 @@ body {
     linear-gradient(90deg, rgba(61, 255, 158, 0.025) 1px, transparent 1px);
   background-size: 44px 44px;
 }
-header.top, .controls, .layout, .method, footer { max-width: 1280px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+header.top, .presets, .controls, .layout, .method, footer { max-width: 1280px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
 
 /* header */
 header.top { padding-top: 26px; }
@@ -151,3 +151,29 @@ footer { padding-top: 18px; padding-bottom: 30px; color: var(--faint); font-size
   .detail { position: static; max-height: none; }
   .chains { display: none; }
 }
+
+/* Radar presets + value band (radar-3.0) */
+.presets {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 12px 0 2px;
+}
+.presets-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--faint); margin-right: 2px; }
+.chip {
+  background: var(--panel-2); color: var(--muted); border: 1px solid var(--line);
+  border-radius: 999px; padding: 6px 13px; font-size: 13px; font-family: var(--sans);
+  cursor: pointer;
+}
+.chip:hover { color: var(--text); border-color: var(--signal-dim); }
+.chip.active { color: var(--ink); background: var(--signal); border-color: var(--signal); font-weight: 600; }
+.presets-note { color: var(--faint); font-size: 12.5px; flex: 1 1 260px; }
+td .band { display: block; font-size: 11px; color: var(--faint); font-weight: 400; margin-top: 1px; }
+.bandbar {
+  position: relative; height: 8px; border-radius: 4px; margin: 10px 0 4px;
+  background: var(--panel); border: 1px solid var(--line); overflow: visible;
+}
+.bandfill { position: absolute; inset: 0; border-radius: 4px; background: linear-gradient(90deg, rgba(61,255,158,.12), rgba(61,255,158,.35), rgba(61,255,158,.12)); }
+.bandmark {
+  position: absolute; top: -3px; width: 3px; height: 14px; border-radius: 2px;
+  background: var(--signal); transform: translateX(-50%);
+}
+.bandlabels { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--faint); }

@@ -21,8 +21,17 @@
     <div class="stat"><span class="num" id="st-watch">–</span><span class="lbl">watchlist covered</span></div>
     <div class="stat"><span class="num" id="st-asof">–</span><span class="lbl">snapshot date (UTC)</span></div>
   </div>
-  <p class="howto">How to read: rank 1 is the model's most valuable pre-token protocol. Implied value prices TVL at the mcap/TVL multiple tokenized peers in the same category actually trade at, adjusted for 7-day momentum and how long the protocol has run tokenless. Click any row for its model breakdown and farm plan. ★ marks the house watchlist (TVL ≥ $50M, records no token, not a wrapped/staked product). Wrapped, staked and bridged products of tokens that already trade (WBTC, USDT0, exchange bridges) and exchange balance sheets are excluded from the board entirely — they are products, not launch candidates. The same eligibility rule the house watchlist uses, without its $50M floor, so smaller genuine candidates still rank.</p>
+  <p class="howto">How to read: rank 1 is the model's most valuable pre-token protocol. Implied value prices TVL at the mcap/TVL multiple tokenized peers in the same category actually trade at, adjusted for 7-day momentum and how long the protocol has run tokenless; the smaller range under each value is the peer quartile band, so a wide range means peers disagree. Click any row for its model breakdown and farm plan. ★ marks the house watchlist (TVL ≥ $50M, records no token, not a wrapped/staked product). Wrapped, staked and bridged products of tokens that already trade (WBTC, USDT0, exchange bridges) and exchange balance sheets are excluded from the board entirely — they are products, not launch candidates. The same eligibility rule the house watchlist uses, without its $50M floor, so smaller genuine candidates still rank — the <strong>Early finds</strong> preset below isolates exactly those sub-floor candidates the watchlist cannot see.</p>
 </header>
+
+<section class="presets" aria-label="Radar presets">
+  <span class="presets-lbl">Radar presets</span>
+  <button class="chip active" data-preset="all">All candidates</button>
+  <button class="chip" data-preset="early">Early finds · below $50M floor</button>
+  <button class="chip" data-preset="momentum">Momentum · 7d ≥ +10%</button>
+  <button class="chip" data-preset="watch">Watchlist ★</button>
+  <span class="presets-note" id="preset-note">Every launch candidate the snapshot supports, ranked by implied value.</span>
+</section>
 
 <section class="controls" aria-label="Board controls">
   <label class="ctl grow">Search
@@ -48,6 +57,8 @@
       <option value="tvl">TVL</option>
       <option value="change">7d change</option>
       <option value="age">Tokenless age</option>
+      <option value="multiple">Effective multiple</option>
+      <option value="band">Narrowest value band</option>
     </select>
   </label>
   <label class="ctl check"><input id="f-watch" type="checkbox"> Watchlist only ★</label>
@@ -77,15 +88,16 @@
   <div class="formula">
     <code>implied value = TVL × category multiple × momentum × longevity</code>
     <ul>
-      <li><strong>Category multiple</strong> — median market-cap/TVL of tokenized protocols in the same category (needs ≥3 samples), clamped to 0.05×–3×. Categories without enough tokenized peers use the global median, <span id="m-global"></span>×.</li>
+      <li><strong>Category multiple</strong> — median market-cap/TVL of tokenized protocols in the same category (needs ≥3 samples), shrunk toward the global median by sample count — (n × category median + 3 × global) / (n + 3) — so a category priced on three noisy peers leans on the global evidence instead of pretending to certainty. Clamped to 0.05×–3×. Categories without enough tokenized peers use the global median, <span id="m-global"></span>×.</li>
+      <li><strong>Value band</strong> — the range under each implied value applies the same shrinkage to the category's 25th and 75th percentile peer multiples. The board ranks by the point estimate; the band shows how much tokenized peers actually agree. A narrow band is a priced claim, a wide band is an honest shrug.</li>
       <li><strong>Momentum</strong> — 1 + clamp(7d TVL change, −30%, +60%) / 200. Unreported change counts as neutral (1.00×).</li>
       <li><strong>Longevity</strong> — 0.90 + min(tokenless age, 1500 days) / 1500 × 0.30, so a protocol that has run tokenless for years is priced as more proven than a newcomer. Unknown listing date counts as neutral (1.00×).</li>
-      <li><strong>Confidence</strong> — High when the category multiple rests on ≥8 tokenized peers and the record is complete; Medium for thinner category evidence; Low when only the global median applies to an incomplete record.</li>
+      <li><strong>Confidence</strong> — High when the category multiple rests on ≥8 tokenized peers, the record is complete, and the value band is at most 25× wide (peer multiples in this snapshot genuinely span about 20× between quartiles, so the threshold sits just past typical disagreement). A band over 50×, or the global median applied to an incomplete record, is Low.</li>
     </ul>
   </div>
   <h3>Category multiples from tokenized comparables</h3>
   <table class="comp">
-    <thead><tr><th>Category</th><th class="r">Median mcap/TVL</th><th class="r">Peers</th><th>Example tokenized peers (mcap / TVL)</th></tr></thead>
+    <thead><tr><th>Category</th><th class="r">Median mcap/TVL (shrunk)</th><th class="r">Peer band 25th–75th</th><th class="r">Peers</th><th>Example tokenized peers (mcap / TVL)</th></tr></thead>
     <tbody id="comp-rows"></tbody>
   </table>
   <p class="caveats">Caveats: the snapshot is one fetch and does not move; TVL is truncated to whole dollars; a multiple is a pricing yardstick, not a forecast. The implied value is this entry's model claim about what a token would be worth if the record stayed as it is — it does not predict whether or when any protocol issues a token, and no farm plan promises an airdrop. Farm plans state concrete costs and durations so a reader can size the risk; smart-contract, depeg and market risk remain the reader's.</p>

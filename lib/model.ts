@@ -8,8 +8,15 @@
 // Implied value follows only from the snapshot's own figures:
 //
 //   multiple(p)    = median mcap/TVL of tokenized protocols in p's category
-//                    (at least 3 samples), else the global median multiple,
-//                    clamped to [0.05x, 3x] so one outlier cannot price a board
+//                    (at least 3 samples), shrunk toward the global median by
+//                    sample count ((n*median + 3*global) / (n+3)) so a thin
+//                    category cannot price a board on three noisy peers;
+//                    the global median when the category has under 3 samples.
+//                    Clamped to [0.05x, 3x] so one outlier cannot price a board
+//   band(p)        = the same shrinkage applied to the category's 25th/75th
+//                    percentile peer multiples: a value range, not false
+//                    precision. The board ranks by the point estimate and
+//                    shows the band beside it
 //   momentum(p)    = 1 + clamp(change_7d, -30, +60) / 200   (null change -> 1.0)
 //   longevity(p)   = 0.9 + min(age_days, 1500) / 1500 * 0.3 (null listed -> 1.0)
 //   implied(p)     = max($1, round(TVL * multiple * momentum * longevity))
@@ -39,10 +46,12 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-2.0';
+export const MODEL_VERSION = 'radar-3.0';
 export const MULTIPLE_MIN = 0.05;
 export const MULTIPLE_MAX = 3;
 export const MIN_CATEGORY_SAMPLES = 3;
+/** Pseudo-samples of the global median blended into every category median. */
+export const SHRINK_K = 3;
 
 export interface BoardRow {
   rank: number;
@@ -55,8 +64,12 @@ export interface BoardRow {
   age_days: number | null;
   watchlist: boolean;
   implied_value_usd: number;
+  value_low_usd: number;
+  value_high_usd: number;
   model: {
     multiple_used: number;
+    multiple_low: number;
+    multiple_high: number;
     multiple_basis: 'category' | 'global';
     multiple_samples: number;
     momentum_factor: number;
@@ -70,6 +83,8 @@ export interface BoardRow {
 export interface CategoryMultiple {
   category: string;
   median_multiple: number;
+  multiple_low: number;
+  multiple_high: number;
   samples: number;
   examples: { name: string; mcap_usd: number; tvl_usd: number; multiple: number }[];
 }
@@ -142,16 +157,42 @@ function median(values: number[]): number {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+/** The q-quantile (0..1) of values, linear-interpolated between neighbours. */
+function quantile(values: number[], q: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 1) return sorted[0]!;
+  const pos = q * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const frac = pos - lo;
+  return sorted[lo]! + frac * (sorted[Math.min(lo + 1, sorted.length - 1)]! - sorted[lo]!);
+}
+
+/** Blend a category statistic toward the global one by sample count. */
+const shrink = (stat: number, globalStat: number, samples: number): number =>
+  clamp((samples * stat + SHRINK_K * globalStat) / (samples + SHRINK_K), MULTIPLE_MIN, MULTIPLE_MAX);
+
+interface MultipleBand {
+  multiple: number;
+  low: number;
+  high: number;
+  samples: number;
+}
+
 interface MultipleTable {
   global: number;
-  byCategory: Map<string, { multiple: number; samples: number }>;
+  globalLow: number;
+  globalHigh: number;
+  byCategory: Map<string, MultipleBand>;
   comparables: CategoryMultiple[];
 }
 
-/** mcap/TVL medians from the tokenized protocols, per category and global. */
+/** mcap/TVL medians and quartile bands from the tokenized protocols. */
 export function multipleTable(snapshot: Snapshot): MultipleTable {
   const priced = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
-  const global = clamp(median(priced.map((p) => p.mcap_usd! / p.tvl_usd)), MULTIPLE_MIN, MULTIPLE_MAX);
+  const allRatios = priced.map((p) => p.mcap_usd! / p.tvl_usd);
+  const global = clamp(median(allRatios), MULTIPLE_MIN, MULTIPLE_MAX);
+  const globalLow = clamp(quantile(allRatios, 0.25), MULTIPLE_MIN, MULTIPLE_MAX);
+  const globalHigh = clamp(quantile(allRatios, 0.75), MULTIPLE_MIN, MULTIPLE_MAX);
   const groups = new Map<string, SnapshotProtocol[]>();
   for (const p of priced) {
     const key = p.category ?? 'Uncategorized';
@@ -159,42 +200,81 @@ export function multipleTable(snapshot: Snapshot): MultipleTable {
     list.push(p);
     groups.set(key, list);
   }
-  const byCategory = new Map<string, { multiple: number; samples: number }>();
+  const byCategory = new Map<string, MultipleBand>();
   const comparables: CategoryMultiple[] = [];
   for (const [category, list] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length)) {
-    const med = clamp(median(list.map((p) => p.mcap_usd! / p.tvl_usd)), MULTIPLE_MIN, MULTIPLE_MAX);
-    if (list.length >= MIN_CATEGORY_SAMPLES) byCategory.set(category, { multiple: med, samples: list.length });
+    const ratios = list.map((p) => p.mcap_usd! / p.tvl_usd);
+    const n = list.length;
+    const band: MultipleBand = {
+      multiple: shrink(median(ratios), global, n),
+      low: shrink(quantile(ratios, 0.25), globalLow, n),
+      high: shrink(quantile(ratios, 0.75), globalHigh, n),
+      samples: n,
+    };
+    if (n >= MIN_CATEGORY_SAMPLES) byCategory.set(category, band);
     comparables.push({
       category,
-      median_multiple: round3(med),
-      samples: list.length,
+      median_multiple: round3(band.multiple),
+      multiple_low: round3(band.low),
+      multiple_high: round3(band.high),
+      samples: n,
       examples: [...list]
         .sort((a, b) => b.mcap_usd! - a.mcap_usd!)
         .slice(0, 3)
         .map((p) => ({ name: p.name, mcap_usd: p.mcap_usd!, tvl_usd: p.tvl_usd, multiple: round3(p.mcap_usd! / p.tvl_usd) })),
     });
   }
-  return { global, byCategory, comparables };
+  return { global, globalLow, globalHigh, byCategory, comparables };
 }
 
-/** The three factors and the implied value one pre-token protocol gets. */
+/** The three factors, the implied value and its band for one protocol. */
 export function impliedValue(p: SnapshotProtocol, asOf: string, table: MultipleTable) {
   const age = ageDays(asOf, p.listed_at);
   const cat = p.category === null ? undefined : table.byCategory.get(p.category);
   const multiple = cat?.multiple ?? table.global;
+  const multipleLow = cat?.low ?? table.globalLow;
+  const multipleHigh = cat?.high ?? table.globalHigh;
   const momentum = p.change_7d === null ? 1 : 1 + clamp(p.change_7d, -30, 60) / 200;
   const longevity = age === null ? 1 : 0.9 + (Math.min(age, 1500) / 1500) * 0.3;
   const implied = Math.max(1, Math.round(p.tvl_usd * multiple * momentum * longevity));
-  return { implied, age, multiple, basis: cat ? ('category' as const) : ('global' as const), samples: cat?.samples ?? 0, momentum, longevity };
+  const low = Math.max(1, Math.round(p.tvl_usd * multipleLow * momentum * longevity));
+  const high = Math.max(low, Math.round(p.tvl_usd * multipleHigh * momentum * longevity));
+  return {
+    implied,
+    low,
+    high,
+    age,
+    multiple,
+    multipleLow,
+    multipleHigh,
+    basis: cat ? ('category' as const) : ('global' as const),
+    samples: cat?.samples ?? 0,
+    momentum,
+    longevity,
+  };
 }
 
-/** Confidence from comparable depth and how complete the protocol's record is. */
-function confidenceOf(p: SnapshotProtocol, basis: 'category' | 'global', samples: number): 'High' | 'Medium' | 'Low' {
+/**
+ * Confidence from comparable depth, record completeness and band width.
+ * Peer multiples in this snapshot genuinely span ~20x between quartiles,
+ * so the band thresholds are calibrated to that dispersion: a band over
+ * 25x is wider than typical peer disagreement and cannot support High;
+ * over 50x the category prices almost nothing and confidence is Low.
+ */
+function confidenceOf(
+  p: SnapshotProtocol,
+  basis: 'category' | 'global',
+  samples: number,
+  bandRatio: number,
+): 'High' | 'Medium' | 'Low' {
   const complete = p.change_7d !== null && p.listed_at !== null && p.category !== null;
-  if (basis === 'category' && samples >= 8 && complete) return 'High';
-  if (basis === 'category' && complete) return 'Medium';
-  if (basis === 'category') return 'Medium';
-  return complete ? 'Medium' : 'Low';
+  let level: 'High' | 'Medium' | 'Low';
+  if (basis === 'category' && samples >= 8 && complete) level = 'High';
+  else if (basis === 'category') level = 'Medium';
+  else level = complete ? 'Medium' : 'Low';
+  if (bandRatio > 25 && level === 'High') level = 'Medium';
+  else if (bandRatio > 50 && level === 'Medium') level = 'Low';
+  return level;
 }
 
 /** The ranked board: every launch candidate, strongest first, ranks 1..N. */
@@ -216,15 +296,19 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; table: Mult
     age_days: s.age,
     watchlist: watch.has(s.p.slug),
     implied_value_usd: s.implied,
+    value_low_usd: s.low,
+    value_high_usd: s.high,
     model: {
       multiple_used: round3(s.multiple),
+      multiple_low: round3(s.multipleLow),
+      multiple_high: round3(s.multipleHigh),
       multiple_basis: s.basis,
       multiple_samples: s.samples,
       momentum_factor: round3(s.momentum),
       longevity_factor: round3(s.longevity),
       effective_multiple: round3(s.multiple * s.momentum * s.longevity),
     },
-    confidence: confidenceOf(s.p, s.basis, s.samples),
+    confidence: confidenceOf(s.p, s.basis, s.samples, s.high / Math.max(1, s.low)),
     farm_steps: farmPlan(s.p, s.age),
   }));
   return { board, table };
@@ -262,12 +346,45 @@ function tierOf(tvl: number): Tier {
   return 'small';
 }
 
-const TIER_CAPITAL: Record<Tier, { range: string; gas: string; weeks: number }> = {
-  whale: { range: '$500-$2,000', gas: '$10-$30', weeks: 12 },
-  large: { range: '$250-$1,000', gas: '$5-$15', weeks: 10 },
-  mid: { range: '$100-$500', gas: '$3-$10', weeks: 8 },
-  small: { range: '$50-$250', gas: '$1-$5', weeks: 6 },
+const TIER_CAPITAL: Record<Tier, { range: string; weeks: number }> = {
+  whale: { range: '$500-$2,000', weeks: 12 },
+  large: { range: '$250-$1,000', weeks: 10 },
+  mid: { range: '$100-$500', weeks: 8 },
+  small: { range: '$50-$250', weeks: 6 },
 };
+
+/**
+ * Typical cost of one farming transaction on a chain, in USD. Mainnet
+ * Ethereum actions cost two orders of magnitude more than L2 or Solana
+ * ones, so a farm plan that budgets the same gas everywhere is fiction.
+ * Ranges are deliberately wide; they price the plan, not a quote.
+ */
+function chainGas(chain: string): { perTx: string; weekly: string; total: (weeks: number) => string } {
+  const c = chain.toLowerCase();
+  if (c === 'ethereum') return { perTx: '$8-$25', weekly: '$15-$40', total: (w) => `$${15 * w}-$${40 * w}` };
+  if (c === 'solana') return { perTx: '$0.01-$0.10', weekly: '$0.05-$0.30', total: (w) => `$${(0.05 * w).toFixed(2)}-$${(0.3 * w).toFixed(2)}` };
+  if (c === 'tron') return { perTx: '$1-$3', weekly: '$2-$6', total: (w) => `$${2 * w}-$${6 * w}` };
+  if (c === 'binance' || c === 'bsc') return { perTx: '$0.10-$0.50', weekly: '$0.30-$1.50', total: (w) => `$${(0.3 * w).toFixed(2)}-$${(1.5 * w).toFixed(2)}` };
+  if (['base', 'arbitrum', 'optimism', 'ink', 'robinhood chain', 'monad', 'polygon', 'avalanche', 'linea', 'scroll', 'zksync era', 'mantle', 'blast', 'mode', 'sonic', 'berachain', 'hyperliquid l1', 'unichain', 'world chain'].includes(c)) {
+    return { perTx: '$0.05-$0.50', weekly: '$0.20-$1.50', total: (w) => `$${(0.2 * w).toFixed(2)}-$${(1.5 * w).toFixed(2)}` };
+  }
+  return { perTx: '$0.50-$3', weekly: '$1-$6', total: (w) => `$${1 * w}-$${6 * w}` };
+}
+
+/** The weekly repeat action that fits the protocol's own product. */
+function weeklyAction(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('dex')) return 'one swap through your own pair or a small LP top-up, alternating direction so the wallet does not look like a wash loop';
+  if (c.includes('lend')) return 'a borrow-repay cycle against your supply, sized small enough that liquidation is never in question';
+  if (c.includes('yield') || c.includes('leveraged farm') || c.includes('farm')) return 'a yield compound or a small vault top-up, never a full withdrawal';
+  if (c.includes('bridge') || c.includes('canonical')) return 'one small bridge transfer followed by a real action with the arrived funds';
+  if (c.includes('derivative') || c.includes('perpetual') || c.includes('synthetic') || c.includes('basis')) return 'one hedged trade kept open at least a day, so the account shows holding time and not just clicks';
+  if (c.includes('cdp') || c.includes('stablecoin')) return 'a small collateral top-up or a mint-and-repay cycle that keeps the health factor boring';
+  if (c.includes('curator') || c.includes('allocator') || c.includes('liquidity manager') || c.includes('index')) return 'a vault top-up in the same vault — tenure in one vault usually scores, vault-hopping resets it';
+  if (c.includes('liquid staking') || c.includes('staking pool') || c.includes('restak')) return 'a small stake top-up or a delegation vote with the receipt token you already hold';
+  if (c.includes('launchpad') || c.includes('token locker')) return 'checking live sales or locks and taking part in one you would hold anyway';
+  return 'one qualifying use of the main product (a deposit top-up, a trade, or a vote), sized like a real user and not a script';
+}
 
 function mainChain(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its home chain';
@@ -298,23 +415,33 @@ function coreAction(p: SnapshotProtocol, cap: string): string {
   return `Deposit ${cap} into ${name} on ${chain} and keep the position open; use the protocol's main product rather than a side feature.`;
 }
 
-/** A concrete 5-step farm plan derived from the protocol's category, chains, TVL tier and age. */
+/**
+ * A concrete 6-step farm plan derived from the protocol's category,
+ * chains, TVL tier and age: setup, core position, weekly cadence priced
+ * on its own chain, community presence, a monthly eligibility check with
+ * the campaign's total cost, and risk/exit rules.
+ */
 export function farmPlan(p: SnapshotProtocol, age: number | null): string[] {
   const tier = tierOf(p.tvl_usd);
   const t = TIER_CAPITAL[tier];
   const chain = mainChain(p);
+  const gas = chainGas(chain);
   const other = secondChain(p);
-  const chainNote = other ? ` It also runs on ${other}; a second, smaller position there adds cross-chain activity for about $2-$5 of extra gas.` : '';
+  const otherGas = other ? chainGas(other) : null;
+  const chainNote = other && otherGas
+    ? ` It also runs on ${other}; a second, smaller position there adds cross-chain activity at ${otherGas.perTx} per transaction.`
+    : '';
   const ageNote = age === null
     ? 'Its listing date is unrecorded, so treat the first month as a probationary window and size up only after the position behaves.'
     : age < 180
       ? `It has run tokenless for only ${age} days, so early positioning is cheap but unproven: start at the low end of the range.`
       : `It has run tokenless for ${age} days, so consistency over the full window matters more than size.`;
   const steps = [
-    `Set up a dedicated wallet, fund it on ${chain} with ${t.range} plus ${t.gas} for gas, and keep the seed phrase offline. Use only links from the protocol's own site or docs.`,
-    `${coreAction(p, t.range)} Budget ${t.gas} of gas for the first week of transactions.`,
-    `Repeat one qualifying action every week for ${t.weeks} weeks (a deposit top-up, a swap, a borrow-repay cycle or a vote, whichever fits the product). Steady weekly activity costs roughly $2-$8 a week and reads better than one large burst.`,
+    `Set up a dedicated wallet, fund it on ${chain} with ${t.range} plus ${gas.weekly} for the first week's gas, and keep the seed phrase offline. Use only links from the protocol's own site or docs.`,
+    `${coreAction(p, t.range)} One transaction on ${chain} typically costs ${gas.perTx}; budget ${gas.weekly} of gas for the first week.`,
+    `Every week for ${t.weeks} weeks, do ${weeklyAction(p)}. Steady weekly activity at ${gas.weekly} a week reads as a real user; one large burst followed by silence reads as a script.`,
     `Follow ${p.name}'s official channels, join its governance or community calls, and vote or comment where the protocol asks holders-to-be for input. This costs nothing but 15 minutes a week.${chainNote}`,
+    `Once a month, check the protocol's own points or eligibility page if it publishes one, and confirm your wallet still shows the position and activity you expect. Total campaign cost: the ${t.range} stays yours and withdrawable, plus roughly ${gas.total(t.weeks)} of gas over ${t.weeks} weeks. Keep the position open through rumoured snapshot windows; withdrawing the week before one is the classic unforced error.`,
     `Risk and exit: smart-contract and depeg risk sit with you, and no token or airdrop is promised. ${ageNote} Review monthly; unwind if TVL falls by half or the team goes quiet for 30 days.`,
   ];
   return steps.map((s) => (s.length > 600 ? `${s.slice(0, 596)}...` : s));
